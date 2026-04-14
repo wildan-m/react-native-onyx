@@ -1223,4 +1223,52 @@ describe('useOnyx', () => {
             expect(result.current[1].status).toEqual('loaded');
         });
     });
+
+    describe('mount render count', () => {
+        it('should not trigger an extra render on initial mount when subscribe runs for the first time', async () => {
+            // Regression test for the extra mount render introduced in v3.0.59. The subscribe
+            // callback used to unconditionally re-assign resultRef to a fresh tuple even on the
+            // very first call, which made useSyncExternalStore see a different snapshot reference
+            // when it re-read after subscribing and scheduled an extra render per useOnyx consumer.
+            let renderCount = 0;
+            renderHook(() => {
+                renderCount++;
+                return useOnyx(ONYXKEYS.TEST_KEY);
+            });
+
+            await act(async () => waitForPromisesToResolve());
+
+            // Exactly two renders are expected:
+            //   1. The initial render returning [undefined, {status: 'loading'}].
+            //   2. The post-cache-load render returning [undefined, {status: 'loaded'}].
+            // A third render would mean the subscribe-time reset is firing on initial mount.
+            expect(renderCount).toBe(2);
+        });
+
+        it('should still reset internal state when the key changes', async () => {
+            // Sibling guard: the conditional reset must only short-circuit on the first call.
+            // When the consumer rerenders with a new key, useSyncExternalStore re-subscribes,
+            // and the second invocation of subscribe must still clear the previous key's refs
+            // so the loading transition behaves correctly.
+            await Onyx.set(`${ONYXKEYS.COLLECTION.TEST_KEY}1`, 'first_value');
+
+            const {result, rerender} = renderHook((key: string) => useOnyx(key), {initialProps: `${ONYXKEYS.COLLECTION.TEST_KEY}1` as string});
+
+            await act(async () => waitForPromisesToResolve());
+
+            expect(result.current[0]).toEqual('first_value');
+            expect(result.current[1].status).toEqual('loaded');
+
+            // Switch to a key with no data — must transition through loading.
+            rerender(`${ONYXKEYS.COLLECTION.TEST_KEY}2`);
+
+            expect(result.current[0]).toBeUndefined();
+            expect(result.current[1].status).toEqual('loading');
+
+            await act(async () => waitForPromisesToResolve());
+
+            expect(result.current[0]).toBeUndefined();
+            expect(result.current[1].status).toEqual('loaded');
+        });
+    });
 });

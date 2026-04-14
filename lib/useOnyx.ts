@@ -112,6 +112,14 @@ function useOnyx<TKey extends OnyxKey, TReturnValue = OnyxValue<TKey>>(
     // explicit reset logic — eliminating the race condition where cleanup could clobber a boolean flag.
     const connectedKeyRef = useRef<OnyxKey | null>(null);
 
+    // Tracks whether subscribe() has already run at least once for this hook instance.
+    // Unlike connectedKeyRef (which gets nulled by the cleanup function on unmount/key change),
+    // this persists across re-subscriptions so the state reset inside subscribe() runs only on
+    // dependency-driven re-subscribes — never on the initial mount, where there is no stale
+    // state to clear and where assigning a new resultRef tuple would otherwise cause
+    // useSyncExternalStore to schedule one extra render per consumer.
+    const hasMountedRef = useRef(false);
+
     // Indicates if the hook is connecting to an Onyx key.
     const isConnectingRef = useRef(false);
 
@@ -264,11 +272,17 @@ function useOnyx<TKey extends OnyxKey, TReturnValue = OnyxValue<TKey>>(
         (onStoreChange: () => void) => {
             // Reset internal state so the hook properly transitions through loading
             // for the new key instead of preserving stale state from the previous one.
-            previousValueRef.current = null;
-            newValueRef.current = null;
-            shouldGetCachedValueRef.current = true;
-            sourceValueRef.current = undefined;
-            resultRef.current = [undefined, {status: options?.initWithStoredValues === false ? 'loaded' : 'loading'}];
+            // Skip on the very first call: there is no stale state to clear, and creating a fresh
+            // resultRef tuple would make useSyncExternalStore see a different snapshot reference
+            // when it re-reads after subscribing, scheduling an extra mount render per consumer.
+            if (hasMountedRef.current) {
+                previousValueRef.current = null;
+                newValueRef.current = null;
+                shouldGetCachedValueRef.current = true;
+                sourceValueRef.current = undefined;
+                resultRef.current = [undefined, {status: options?.initWithStoredValues === false ? 'loaded' : 'loading'}];
+            }
+            hasMountedRef.current = true;
 
             isConnectingRef.current = true;
             onStoreChangeFnRef.current = onStoreChange;
