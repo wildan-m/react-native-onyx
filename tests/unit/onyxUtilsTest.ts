@@ -470,7 +470,10 @@ describe('OnyxUtils', () => {
 
             await expect(Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'})).rejects.toThrow(invalidDataError);
 
-            expect(logAlertSpy).toHaveBeenCalledWith(`Attempted to set invalid data set in Onyx. Please ensure all data is serializable. Error: ${invalidDataError}`);
+            expect(logAlertSpy).toHaveBeenCalledWith(
+                `Attempted to set invalid data set in Onyx. Please ensure all data is serializable. Error: ${invalidDataError.message}`,
+                invalidDataError,
+            );
         });
 
         it('should include the error in logs when out of storage with no evictable keys', async () => {
@@ -480,8 +483,8 @@ describe('OnyxUtils', () => {
 
             await Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
 
-            expect(logAlertSpy).toHaveBeenCalledWith(`Out of storage. But found no acceptable keys to remove. Error: ${diskFullError}`);
-            expect(logInfoSpy).toHaveBeenCalledWith(`Storage Quota Check -- bytesUsed: 0 bytesRemaining: Infinity. Original error: ${diskFullError}`);
+            expect(logAlertSpy).toHaveBeenCalledWith(`Out of storage. But found no acceptable keys to remove. Error: ${diskFullError.message}`, diskFullError);
+            expect(logInfoSpy).toHaveBeenCalledWith(`Storage Quota Check -- bytesUsed: 0 bytesRemaining: Infinity. Original error: ${diskFullError.message}`, diskFullError);
         });
 
         it('should include the error in logAlert when out of storage and getDatabaseSize fails', async () => {
@@ -492,7 +495,43 @@ describe('OnyxUtils', () => {
 
             await Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
 
-            expect(logAlertSpy).toHaveBeenCalledWith(`Unable to get database size. getDatabaseSize error: ${dbSizeError}. Original error: ${diskFullError}`);
+            expect(logAlertSpy).toHaveBeenCalledWith(`Unable to get database size. getDatabaseSize error: ${dbSizeError.message}. Original error: ${diskFullError.message}`, dbSizeError);
+        });
+
+        it('should format null and undefined errors with their literal type instead of a default-stringified Error object', async () => {
+            const logInfoSpy = jest.spyOn(Logger, 'logInfo');
+            StorageMock.setItem = jest.fn().mockRejectedValueOnce(null).mockImplementation(StorageMock.setItem);
+
+            await Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
+
+            expect(logInfoSpy).toHaveBeenCalledWith('Failed to save to storage. Error: null. onyxMethod: setWithRetry. retryAttempt: 0/5', null);
+        });
+
+        it('should format DOMException-like errors with a null message by emitting constructor name and code', async () => {
+            const logInfoSpy = jest.spyOn(Logger, 'logInfo');
+            const domExceptionLike = Object.assign(new Error(''), {name: 'AbortError', code: 20});
+            StorageMock.setItem = jest.fn().mockRejectedValueOnce(domExceptionLike).mockImplementation(StorageMock.setItem);
+
+            await Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
+
+            const firstCall = logInfoSpy.mock.calls.find((call) => typeof call[0] === 'string' && call[0].startsWith('Failed to save to storage.'));
+            expect(firstCall?.[0]).toContain('AbortError');
+            expect(firstCall?.[0]).toContain('code=20');
+            expect(firstCall?.[0]).not.toContain('[object Object]');
+            expect(firstCall?.[1]).toBe(domExceptionLike);
+        });
+
+        it('should fall back to JSON-stringified own properties when the error has no conventional fields', async () => {
+            const logInfoSpy = jest.spyOn(Logger, 'logInfo');
+            const bareBag = {reason: 'backend-aborted', attempt: 3};
+            StorageMock.setItem = jest.fn().mockRejectedValueOnce(bareBag).mockImplementation(StorageMock.setItem);
+
+            await Onyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
+
+            const firstCall = logInfoSpy.mock.calls.find((call) => typeof call[0] === 'string' && call[0].startsWith('Failed to save to storage.'));
+            expect(firstCall?.[0]).toContain('backend-aborted');
+            expect(firstCall?.[0]).toContain('"attempt":3');
+            expect(firstCall?.[0]).not.toContain('[object Object]');
         });
 
         it('should not re-add an evicted key to recentlyAccessedKeys after removal', async () => {
@@ -650,8 +689,8 @@ describe('OnyxUtils', () => {
 
             await LocalOnyx.set(ONYXKEYS.TEST_KEY, {test: 'data'});
 
-            expect(logInfoSpy).toHaveBeenCalledWith(`Out of storage. Evicting least recently accessed key (${key1}) and retrying. Error: ${diskFullError}`);
-            expect(logInfoSpy).toHaveBeenCalledWith(`Storage Quota Check -- bytesUsed: 0 bytesRemaining: Infinity. Original error: ${diskFullError}`);
+            expect(logInfoSpy).toHaveBeenCalledWith(`Out of storage. Evicting least recently accessed key (${key1}) and retrying. Error: ${diskFullError.message}`, diskFullError);
+            expect(logInfoSpy).toHaveBeenCalledWith(`Storage Quota Check -- bytesUsed: 0 bytesRemaining: Infinity. Original error: ${diskFullError.message}`, diskFullError);
         });
     });
 

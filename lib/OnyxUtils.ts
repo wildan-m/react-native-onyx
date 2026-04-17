@@ -769,13 +769,60 @@ function remove<TKey extends OnyxKey>(key: TKey, isProcessingCollectionUpdate?: 
     return Storage.removeItem(key).then(() => undefined);
 }
 
+// Serializes an unknown error into a readable string for telemetry. Bare `${error}`
+// collapses null/undefined/object-with-null-message into uninformative output (a
+// common source of unaggregable log entries, especially for Safari IDB rejections
+// where the error object can itself be null).
+function formatErrorForLog(error: unknown): string {
+    if (error === null) {
+        return 'null';
+    }
+    if (error === undefined) {
+        return 'undefined';
+    }
+    if (typeof error !== 'object') {
+        return String(error);
+    }
+
+    const errObj = error as {name?: unknown; code?: unknown; message?: unknown; constructor?: {name?: string}};
+    const parts: string[] = [];
+    const ctorName = errObj.constructor?.name;
+    if (ctorName && ctorName !== 'Object' && ctorName !== 'Error') {
+        parts.push(ctorName);
+    }
+    if (typeof errObj.name === 'string' && errObj.name && errObj.name !== ctorName) {
+        parts.push(errObj.name);
+    }
+    if (errObj.code !== undefined && errObj.code !== null && errObj.code !== '') {
+        parts.push(`code=${String(errObj.code)}`);
+    }
+    if (typeof errObj.message === 'string' && errObj.message) {
+        parts.push(errObj.message);
+    }
+
+    if (parts.length > 0) {
+        return parts.join(': ');
+    }
+
+    try {
+        const json = JSON.stringify(error);
+        if (json && json !== '{}' && json !== 'null') {
+            return ctorName ? `${ctorName} ${json}` : json;
+        }
+    } catch {
+        // Circular or non-serializable — fall through to the constructor-only output
+    }
+
+    return ctorName ? `${ctorName} (no readable fields)` : '[unknown error]';
+}
+
 function reportStorageQuota(error?: Error): Promise<void> {
     return Storage.getDatabaseSize()
         .then(({bytesUsed, bytesRemaining}) => {
-            Logger.logInfo(`Storage Quota Check -- bytesUsed: ${bytesUsed} bytesRemaining: ${bytesRemaining}. Original error: ${error}`);
+            Logger.logInfo(`Storage Quota Check -- bytesUsed: ${bytesUsed} bytesRemaining: ${bytesRemaining}. Original error: ${formatErrorForLog(error)}`, error);
         })
         .catch((dbSizeError) => {
-            Logger.logAlert(`Unable to get database size. getDatabaseSize error: ${dbSizeError}. Original error: ${error}`);
+            Logger.logAlert(`Unable to get database size. getDatabaseSize error: ${formatErrorForLog(dbSizeError)}. Original error: ${formatErrorForLog(error)}`, dbSizeError);
         });
 }
 
@@ -789,10 +836,13 @@ function retryOperation<TMethod extends RetriableOnyxOperation>(error: Error, on
     const currentRetryAttempt = retryAttempt ?? 0;
     const nextRetryAttempt = currentRetryAttempt + 1;
 
-    Logger.logInfo(`Failed to save to storage. Error: ${error}. onyxMethod: ${onyxMethod.name}. retryAttempt: ${currentRetryAttempt}/${MAX_STORAGE_OPERATION_RETRY_ATTEMPTS}`);
+    Logger.logInfo(
+        `Failed to save to storage. Error: ${formatErrorForLog(error)}. onyxMethod: ${onyxMethod.name}. retryAttempt: ${currentRetryAttempt}/${MAX_STORAGE_OPERATION_RETRY_ATTEMPTS}`,
+        error,
+    );
 
     if (error && Str.startsWith(error.message, "Failed to execute 'put' on 'IDBObjectStore'")) {
-        Logger.logAlert(`Attempted to set invalid data set in Onyx. Please ensure all data is serializable. Error: ${error}`);
+        Logger.logAlert(`Attempted to set invalid data set in Onyx. Please ensure all data is serializable. Error: ${formatErrorForLog(error)}`, error);
         throw error;
     }
 
@@ -801,7 +851,7 @@ function retryOperation<TMethod extends RetriableOnyxOperation>(error: Error, on
     const isStorageCapacityError = STORAGE_ERRORS.some((storageError) => errorName?.includes(storageError) || errorMessage?.includes(storageError));
 
     if (nextRetryAttempt > MAX_STORAGE_OPERATION_RETRY_ATTEMPTS) {
-        Logger.logAlert(`Storage operation failed after 5 retries. Error: ${error}. onyxMethod: ${onyxMethod.name}.`);
+        Logger.logAlert(`Storage operation failed after 5 retries. Error: ${formatErrorForLog(error)}. onyxMethod: ${onyxMethod.name}.`, error);
         return Promise.resolve();
     }
 
@@ -816,12 +866,12 @@ function retryOperation<TMethod extends RetriableOnyxOperation>(error: Error, on
         // If we have no acceptable keys to remove then we are possibly trying to save mission critical data. If this is the case,
         // then we should stop retrying as there is not much the user can do to fix this. Instead of getting them stuck in an infinite loop we
         // will allow this write to be skipped.
-        Logger.logAlert(`Out of storage. But found no acceptable keys to remove. Error: ${error}`);
+        Logger.logAlert(`Out of storage. But found no acceptable keys to remove. Error: ${formatErrorForLog(error)}`, error);
         return reportStorageQuota(error);
     }
 
     // Remove the least recently accessed key and retry.
-    Logger.logInfo(`Out of storage. Evicting least recently accessed key (${keyForRemoval}) and retrying. Error: ${error}`);
+    Logger.logInfo(`Out of storage. Evicting least recently accessed key (${keyForRemoval}) and retrying. Error: ${formatErrorForLog(error)}`, error);
     reportStorageQuota(error);
 
     // @ts-expect-error No overload matches this call.
