@@ -3591,3 +3591,53 @@ describe('get() should prefer cache over stale storage', () => {
         expect(value).toHaveProperty('lastVisitTime', '2025-01-01');
     });
 });
+
+describe('remove() should cancel pending merges for the removed key', () => {
+    let cache: typeof OnyxCache;
+
+    beforeEach(() => {
+        Object.assign(OnyxUtils.getDeferredInitTask(), createDeferredTask());
+        cache = require('../../lib/OnyxCache').default;
+        Onyx.init({keys: ONYX_KEYS});
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+        return Onyx.clear();
+    });
+
+    it('should not resurrect a key deleted by a concurrent Onyx.update', async () => {
+        const member1 = `${ONYX_KEYS.COLLECTION.TEST_KEY}1`;
+        const member2 = `${ONYX_KEYS.COLLECTION.TEST_KEY}2`;
+
+        await Onyx.merge(member1, {item: {id: 'a', stale: 'SHOULD BE GONE'}});
+        await Onyx.merge(member2, {item: {id: 'b'}});
+        await waitForPromisesToResolve();
+
+        const staleValue = lodashCloneDeep(cache.get(member1));
+
+        // Park merge()'s read so the removal below is guaranteed to land before the delta is applied
+        const deferredGet = createDeferredTask();
+        const originalGet = OnyxUtils.get;
+        jest.spyOn(OnyxUtils, 'get').mockImplementation(((key: OnyxKey) =>
+            key === member1 ? deferredGet.promise.then(() => staleValue) : originalGet(key)) as typeof OnyxUtils.get);
+
+        const mergePromise = Onyx.merge(member1, {item: {childID: '1'}});
+
+        // Two members of the same collection, so the update batches into mergeCollectionWithPatches -> remove()
+        await Onyx.update([
+            {onyxMethod: Onyx.METHOD.MERGE, key: member1, value: null},
+            {onyxMethod: Onyx.METHOD.MERGE, key: member2, value: {item: {touched: true}}},
+        ]);
+        await waitForPromisesToResolve();
+
+        deferredGet.resolve?.();
+        await mergePromise;
+        await waitForPromisesToResolve();
+
+        // The deletion must win: the parked merge is cancelled instead of resurrecting the key
+        expect(cache.get(member1)).toBeUndefined();
+        const storedValue = await StorageMock.getItem(member1);
+        expect(storedValue).toBeNull();
+    });
+});

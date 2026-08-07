@@ -756,6 +756,12 @@ function getCollectionDataAndSendAsObject<TKey extends OnyxKey>(matchingKeys: Co
  * Remove a key from Onyx and update the subscribers
  */
 function remove<TKey extends OnyxKey>(key: TKey, isProcessingCollectionUpdate?: boolean): Promise<void> {
+    // Removing a key cancels any merges queued for it, mirroring setWithRetry. If Onyx.merge is currently
+    // reading the old value from storage, it would otherwise apply its delta on top of that stale snapshot
+    // and resurrect the key after this removal (cache.drop leaves no nullish marker for the re-read to find).
+    if (OnyxUtils.hasPendingMergeForKey(key)) {
+        delete OnyxUtils.getMergeQueue()[key];
+    }
     cache.drop(key);
     keyChanged(key, undefined as OnyxValue<TKey>, undefined, isProcessingCollectionUpdate);
 
