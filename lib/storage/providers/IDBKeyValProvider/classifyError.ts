@@ -31,6 +31,16 @@ function classifyIDBError(error: unknown): ValueOf<typeof StorageErrorClass> {
         return StorageErrorClass.FATAL;
     }
 
+    // ConstraintError ("Key already exists in the object store"). Every Onyx write goes through
+    // IDBObjectStore.put(), which is an upsert and never key-checks, and the keyvaluepairs store has
+    // no indexes and no key generator — so per spec this error is unreachable from our writes. When
+    // an engine emits it anyway, its backing-store key metadata is inconsistent (put misbehaving as
+    // add), which is the corruption family: retrying the same request on the same connection cannot
+    // succeed, so route it to the connection layer's budgeted reopen instead of blind bounded retries.
+    if (name.includes('constrainterror') || message.includes('key already exists in the object store')) {
+        return StorageErrorClass.FATAL;
+    }
+
     // Transient connection/transport failures — the cached connection is stale and a reopen fixes it:
     // - InvalidStateError: connection closed between getDB() resolving and db.transaction().
     // - AbortError: write transaction aborted (connection close / versionchange / sibling abort).

@@ -12,6 +12,8 @@ describe('classifyIDBError', () => {
         [new DOMException('The quota has been exceeded.', 'QuotaExceededError'), StorageErrorClass.CAPACITY],
         // Backing-store corruption.
         [new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError'), StorageErrorClass.FATAL],
+        // Key-metadata corruption — put() is an upsert, so an "already exists" rejection is corruption, not a data problem.
+        [new DOMException('Key already exists in the object store.', 'ConstraintError'), StorageErrorClass.FATAL],
         // Transient connection failures.
         [new DOMException('Connection to Indexed Database server lost. Refresh the page to try again', 'UnknownError'), StorageErrorClass.TRANSIENT],
         [new DOMException('IDB write transaction aborted without an error', 'AbortError'), StorageErrorClass.TRANSIENT],
