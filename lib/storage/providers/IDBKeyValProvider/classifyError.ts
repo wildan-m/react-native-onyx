@@ -2,6 +2,10 @@ import type {ValueOf} from 'type-fest';
 import {StorageErrorClass, getErrorParts} from '../../errors';
 import {INDEXED_DB_UNAVAILABLE_MESSAGE} from './isIndexedDBAvailable';
 
+/** Thrown by the connection layer once its backing-store heal budget is exhausted. Classified as
+ *  UNAVAILABLE so the storage layer degrades to memory-only instead of failing every operation. */
+const INDEXED_DB_UNRECOVERABLE_MESSAGE = 'indexedDB backing store is unrecoverable';
+
 /**
  * Classifies an IndexedDB write failure into the shared storage taxonomy (lib/storage/errors.ts).
  * Matching is done on the lowercased error name and message. This is the IndexedDB engine's own
@@ -11,7 +15,12 @@ function classifyIDBError(error: unknown): ValueOf<typeof StorageErrorClass> {
     const {name, message} = getErrorParts(error);
 
     // The engine is absent, not broken e.g. private tabs and Lockdown Mode on WebKit.
-    if (message.includes("can't find variable: indexeddb") || message.includes('indexeddb is not defined') || message.includes(INDEXED_DB_UNAVAILABLE_MESSAGE.toLowerCase())) {
+    if (
+        message.includes("can't find variable: indexeddb") ||
+        message.includes('indexeddb is not defined') ||
+        message.includes(INDEXED_DB_UNAVAILABLE_MESSAGE.toLowerCase()) ||
+        message.includes(INDEXED_DB_UNRECOVERABLE_MESSAGE.toLowerCase())
+    ) {
         return StorageErrorClass.UNAVAILABLE;
     }
 
@@ -37,6 +46,12 @@ function classifyIDBError(error: unknown): ValueOf<typeof StorageErrorClass> {
         return StorageErrorClass.FATAL;
     }
 
+    // The same Chromium backing-store failure surfaced by an operation on an already-open connection
+    // (e.g. Edge on Windows): a bare `UnknownError: Internal error.` that fails every read and write.
+    if (name.includes('unknownerror') && message.trim() === 'internal error.') {
+        return StorageErrorClass.FATAL;
+    }
+
     // Transient connection/transport failures — the cached connection is stale and a reopen fixes it:
     // - InvalidStateError: connection closed between getDB() resolving and db.transaction().
     // - AbortError: write transaction aborted (connection close / versionchange / sibling abort).
@@ -56,3 +71,4 @@ function classifyIDBError(error: unknown): ValueOf<typeof StorageErrorClass> {
 }
 
 export default classifyIDBError;
+export {INDEXED_DB_UNRECOVERABLE_MESSAGE};

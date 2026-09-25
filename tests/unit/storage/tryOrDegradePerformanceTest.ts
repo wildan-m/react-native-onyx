@@ -105,6 +105,20 @@ describe('storage/tryOrDegradePerformance', () => {
         expect(storage.getStorageProvider().name).toBe('MemoryOnlyProvider');
     });
 
+    it('should fall back to MemoryOnlyProvider once the connection layer gives up healing a broken backing store', async () => {
+        const {storage} = loadIsolatedStorage();
+
+        storage.init();
+
+        const targetError = new Error('indexedDB backing store is unrecoverable: Internal error.', {cause: new DOMException('Internal error.', 'UnknownError')});
+        storage.getStorageProvider().getAllKeys = jest.fn().mockReturnValue(Promise.reject(targetError));
+
+        await expect(storage.getAllKeys()).rejects.toBe(targetError);
+
+        expect(storage.getStorageProvider().name).toBe('MemoryOnlyProvider');
+        expect(storage.classifyError(targetError)).toBe(StorageErrorClass.UNAVAILABLE);
+    });
+
     it('should still classify the error as UNAVAILABLE after degrading to MemoryOnlyProvider', async () => {
         const {storage} = loadIsolatedStorage();
 

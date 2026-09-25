@@ -476,6 +476,32 @@ describe('createStore', () => {
             expect(logAlertSpy).not.toHaveBeenCalledWith(expect.stringContaining('dropping cached connection and reopening'), expect.anything());
         });
 
+        it('should rethrow as UNAVAILABLE once the heal budget is exhausted on a bare "Internal error." UnknownError', async () => {
+            const store = createStore(uniqueDBName(), STORE_NAME);
+
+            await store('readwrite', (s) => {
+                s.put('value', 'key1');
+                return IDB.promisifyRequest(s.transaction);
+            });
+
+            // Chromium (e.g. Edge on Windows) fails every read and write on the open connection.
+            jest.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(() => {
+                throw new DOMException('Internal error.', 'UnknownError');
+            });
+
+            // Each call consumes 1 heal attempt (initial fails, heal retry also fails, propagates)
+            for (let i = 0; i < 3; i++) {
+                const error = await store('readonly', (s) => IDB.promisifyRequest(s.get('key1'))).catch((e: unknown) => e);
+                expect(classifyIDBError(error)).toBe(StorageErrorClass.FATAL);
+            }
+
+            // Budget exhausted — the error is rethrown as UNAVAILABLE so the storage layer degrades to memory-only
+            const error = await store('readonly', (s) => IDB.promisifyRequest(s.get('key1'))).catch((e: unknown) => e);
+            expect(error).toBeInstanceOf(Error);
+            expect((error as Error).message).toContain('Internal error.');
+            expect(classifyIDBError(error)).toBe(StorageErrorClass.UNAVAILABLE);
+        });
+
         it('should reset heal budget after a successful operation', async () => {
             const dbName = uniqueDBName();
             const store = createStore(dbName, STORE_NAME);

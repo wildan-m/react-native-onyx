@@ -12,6 +12,7 @@ describe('classifyIDBError', () => {
         [new DOMException('The quota has been exceeded.', 'QuotaExceededError'), StorageErrorClass.CAPACITY],
         // Backing-store corruption.
         [new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError'), StorageErrorClass.FATAL],
+        [new DOMException('Internal error.', 'UnknownError'), StorageErrorClass.FATAL],
         // Transient connection failures.
         [new DOMException('Connection to Indexed Database server lost. Refresh the page to try again', 'UnknownError'), StorageErrorClass.TRANSIENT],
         [new DOMException('IDB write transaction aborted without an error', 'AbortError'), StorageErrorClass.TRANSIENT],
@@ -19,8 +20,11 @@ describe('classifyIDBError', () => {
         [new ReferenceError("Can't find variable: indexedDB"), StorageErrorClass.UNAVAILABLE],
         [new ReferenceError('indexedDB is not defined'), StorageErrorClass.UNAVAILABLE],
         [new Error('indexedDB is not available in this environment'), StorageErrorClass.UNAVAILABLE],
+        // The connection layer gave up healing the backing store.
+        [new Error('indexedDB backing store is unrecoverable: Internal error.'), StorageErrorClass.UNAVAILABLE],
         // Anything else stays UNKNOWN.
         [new Error('some brand new failure'), StorageErrorClass.UNKNOWN],
+        [new DOMException('Some other unknown error', 'UnknownError'), StorageErrorClass.UNKNOWN],
     ])('classifies %s as %s', (error, expectedClass) => {
         expect(classifyIDBError(error)).toBe(expectedClass);
     });
